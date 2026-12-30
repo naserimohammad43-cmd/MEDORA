@@ -137,3 +137,81 @@ def test_membership_lookup_uses_verified_subject_parameter(monkeypatch):
 
     assert membership["clinic_id"] == "c1"
     assert connection.captured[1] == ("verified-subject",)
+
+
+
+def test_create_lead_rolls_back_when_follow_up_event_insert_fails(monkeypatch):
+    import psycopg
+    from app.main import create_lead
+
+    class TransactionConnection:
+        def __init__(self):
+            self.calls = 0
+            self.rolled_back = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.rolled_back = exc_type is not None
+            return False
+
+        def execute(self, query, params):
+            self.calls += 1
+            if self.calls == 1:
+                return type("Cursor", (), {"fetchone": lambda self: {
+                    "id": "lead-1", "display_label": "Synthetic lead",
+                    "source": "website", "service_category": "consultation",
+                    "status": "new", "next_follow_up_at": None,
+                    "admin_note": "", "created_at": None, "updated_at": None,
+                }})()
+            raise psycopg.OperationalError("simulated follow-up insert failure")
+
+    connection = TransactionConnection()
+    monkeypatch.setattr("app.main.tenant_connection", lambda membership: connection)
+    payload = LeadCreate(
+        display_label="Synthetic lead",
+        source="website",
+        service_category="consultation",
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        create_lead(payload, {
+            "id": "user-1", "clinic_id": "clinic-1", "role": "owner",
+        })
+
+    assert exc.value.status_code == 503
+    assert connection.calls == 2
+    assert connection.rolled_back is True
+
+
+def test_create_lead_maps_integrity_conflict_to_409(monkeypatch):
+    import psycopg
+    from app.main import create_lead
+
+    class ConflictConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def execute(self, query, params):
+            raise psycopg.errors.UniqueViolation("simulated unique conflict")
+
+    monkeypatch.setattr(
+        "app.main.tenant_connection",
+        lambda membership: ConflictConnection(),
+    )
+    payload = LeadCreate(
+        display_label="Synthetic lead",
+        source="website",
+        service_category="consultation",
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        create_lead(payload, {
+            "id": "user-1", "clinic_id": "clinic-1", "role": "owner",
+        })
+
+    assert exc.value.status_code == 409
