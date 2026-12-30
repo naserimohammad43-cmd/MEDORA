@@ -57,8 +57,11 @@ CREATE INDEX followup_lead_time_idx ON follow_up_events (lead_id, occurred_at DE
 -- RLS is a second tenant-isolation layer. The application must set these
 -- transaction-local values only after verifying the signed identity.
 ALTER TABLE clinic_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clinic_users FORCE ROW LEVEL SECURITY;
 ALTER TABLE leads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE leads FORCE ROW LEVEL SECURITY;
 ALTER TABLE follow_up_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE follow_up_events FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY clinic_users_self_lookup ON clinic_users
   FOR SELECT
