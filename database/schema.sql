@@ -31,6 +31,7 @@ CREATE TABLE leads (
   admin_note VARCHAR(180) NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (id, clinic_id),
   FOREIGN KEY (created_by, clinic_id) REFERENCES clinic_users(id, clinic_id)
 );
 
