@@ -100,3 +100,40 @@ def test_multiple_active_clinic_memberships_are_rejected(monkeypatch, rows):
         current_membership({"sub": "user-123"})
 
     assert exc.value.status_code == 409
+
+
+def test_no_active_clinic_membership_is_forbidden(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://not-used")
+    monkeypatch.setattr(
+        "app.main.psycopg.connect",
+        lambda *args, **kwargs: FakeConnection([]),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        current_membership({"sub": "unknown-user"})
+
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "No active clinic membership"
+
+
+def test_membership_lookup_uses_verified_subject_parameter(monkeypatch):
+    class RecordingConnection(FakeConnection):
+        captured = None
+
+        def execute(self, query, params):
+            if "SELECT id, clinic_id, role, display_name" in query:
+                self.captured = (query, params)
+                return FakeCursor([{
+                    "id": "u1", "clinic_id": "c1",
+                    "role": "owner", "display_name": "Owner",
+                }])
+            return FakeCursor([])
+
+    connection = RecordingConnection([])
+    monkeypatch.setenv("DATABASE_URL", "postgresql://not-used")
+    monkeypatch.setattr("app.main.psycopg.connect", lambda *args, **kwargs: connection)
+
+    membership = current_membership({"sub": "verified-subject"})
+
+    assert membership["clinic_id"] == "c1"
+    assert connection.captured[1] == ("verified-subject",)
