@@ -2,21 +2,20 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
-from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .auth import verify_bearer_token
 
 app = FastAPI(
     title="NOBATFLOW API",
-    version="0.2.0",
+    version="0.2.1",
     docs_url=None if os.getenv("APP_ENV") == "production" else "/docs",
     redoc_url=None if os.getenv("APP_ENV") == "production" else "/redoc",
 )
@@ -30,31 +29,38 @@ def database_url() -> str:
 
 
 def current_membership(claims: dict[str, Any] = Depends(verify_bearer_token)) -> dict[str, Any]:
-    """Resolve active clinic membership from the DB, never from client input."""
+    """Resolve one unambiguous active clinic membership from the verified subject."""
     try:
         with psycopg.connect(database_url(), connect_timeout=3, row_factory=dict_row) as conn:
             conn.execute("SELECT set_config('app.auth_subject', %s, true)", (claims["sub"],))
-            membership = conn.execute(
+            memberships = conn.execute(
                 """SELECT id, clinic_id, role, display_name
                    FROM clinic_users
                    WHERE auth_subject = %s AND active = TRUE
-                   ORDER BY created_at ASC LIMIT 1""",
+                   ORDER BY created_at ASC LIMIT 2""",
                 (claims["sub"],),
-            ).fetchone()
+            ).fetchall()
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(status_code=503, detail="Identity lookup unavailable") from None
 
-    if not membership:
+    if not memberships:
         raise HTTPException(status_code=403, detail="No active clinic membership")
-    return dict(membership)
+    if len(memberships) > 1:
+        # Never silently select a tenant when the subject belongs to multiple clinics.
+        raise HTTPException(status_code=409, detail="Multiple clinic memberships require clinic selection")
+    return dict(memberships[0])
 
 
 def tenant_connection(membership: dict[str, Any]):
     conn = psycopg.connect(database_url(), connect_timeout=3, row_factory=dict_row)
-    conn.execute("SELECT set_config('app.clinic_id', %s, true)", (str(membership["clinic_id"]),))
-    return conn
+    try:
+        conn.execute("SELECT set_config('app.clinic_id', %s, true)", (str(membership["clinic_id"]),))
+        return conn
+    except Exception:
+        conn.close()
+        raise
 
 
 class LeadCreate(BaseModel):
@@ -64,6 +70,26 @@ class LeadCreate(BaseModel):
     status: Literal["new", "follow_up", "booked", "closed"] = "new"
     next_follow_up_at: datetime | None = None
     admin_note: str = Field(default="", max_length=180)
+
+    @field_validator("display_label")
+    @classmethod
+    def normalize_display_label(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("display_label must contain at least 2 non-space characters")
+        return value
+
+    @field_validator("admin_note")
+    @classmethod
+    def normalize_admin_note(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("next_follow_up_at")
+    @classmethod
+    def require_timezone_for_follow_up(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("next_follow_up_at must include a timezone")
+        return value.astimezone(timezone.utc) if value is not None else None
 
 
 @app.get("/health/live", include_in_schema=False)
@@ -108,7 +134,7 @@ def list_leads(
         params.append(status)
     if q:
         sql += " AND display_label ILIKE %s"
-        params.append("%" + q.replace("%", "\\%").replace("_", "\\_") + "%")
+        params.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
     sql += " ORDER BY created_at DESC LIMIT 200"
     try:
         with tenant_connection(membership) as conn:
@@ -135,9 +161,9 @@ def create_lead(
                    RETURNING id, display_label, source, service_category, status,
                              next_follow_up_at, admin_note, created_at, updated_at""",
                 (
-                    membership["clinic_id"], membership["id"], payload.display_label.strip(),
+                    membership["clinic_id"], membership["id"], payload.display_label,
                     payload.source, payload.service_category, payload.status,
-                    payload.next_follow_up_at, payload.admin_note.strip(),
+                    payload.next_follow_up_at, payload.admin_note,
                 ),
             ).fetchone()
             conn.execute(
