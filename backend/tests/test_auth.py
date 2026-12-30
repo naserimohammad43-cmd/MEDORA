@@ -18,7 +18,7 @@ def configure_auth(monkeypatch):
     monkeypatch.setenv("AUTH_JWKS_URL", "https://identity.example.test/.well-known/jwks.json")
     monkeypatch.setenv("AUTH_ISSUER", "https://identity.example.test/")
     monkeypatch.setenv("AUTH_AUDIENCE", "nobatflow-api")
-    monkeypatch.setattr(auth, "_jwks_client", lambda: FakeJwksClient())
+    monkeypatch.setattr(auth, "_jwks_client", lambda url: FakeJwksClient())
 
 
 def test_auth_not_configured_fails_closed(monkeypatch):
@@ -77,3 +77,29 @@ def test_invalid_token_is_rejected_without_provider_details(monkeypatch):
 
     assert exc.value.status_code == 401
     assert exc.value.detail == "Invalid access token"
+
+
+@pytest.mark.parametrize("url", [
+    "http://identity.example.test/jwks.json",
+    "https://attacker.example.test/jwks.json",
+    "https://identity.example.test:8443/jwks.json",
+    "https://user@identity.example.test/jwks.json",
+    "https://127.0.0.1/jwks.json",
+])
+def test_jwks_endpoint_must_be_https_and_match_issuer_host(monkeypatch, url):
+    monkeypatch.setenv("AUTH_JWKS_URL", url)
+    monkeypatch.setenv("AUTH_ISSUER", "https://identity.example.test/")
+    monkeypatch.setenv("AUTH_AUDIENCE", "nobatflow-api")
+
+    with pytest.raises(HTTPException) as exc:
+        auth.verify_bearer_token("Bearer signed.test.token")
+
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "Authentication configuration is invalid"
+
+
+def test_jwks_client_uses_short_network_timeout(monkeypatch):
+    auth._jwks_client.cache_clear()
+    client = auth._jwks_client("https://identity.example.test/jwks.json")
+    assert client.timeout == 5
+    auth._jwks_client.cache_clear()
