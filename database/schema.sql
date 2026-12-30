@@ -50,6 +50,26 @@ CREATE TABLE follow_up_events (
   FOREIGN KEY (lead_id, clinic_id) REFERENCES leads(id, clinic_id) ON DELETE CASCADE,
   FOREIGN KEY (actor_id, clinic_id) REFERENCES clinic_users(id, clinic_id)
 );
+
 CREATE INDEX followup_clinic_time_idx ON follow_up_events (clinic_id, occurred_at DESC);
 CREATE INDEX followup_lead_time_idx ON follow_up_events (lead_id, occurred_at DESC);
+
+-- RLS is a second tenant-isolation layer. The application must set these
+-- transaction-local values only after verifying the signed identity.
+ALTER TABLE clinic_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE leads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE follow_up_events ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY clinic_users_self_lookup ON clinic_users
+  FOR SELECT
+  USING (auth_subject = current_setting('app.auth_subject', true));
+
+CREATE POLICY leads_tenant_isolation ON leads
+  USING (clinic_id = NULLIF(current_setting('app.clinic_id', true), '')::uuid)
+  WITH CHECK (clinic_id = NULLIF(current_setting('app.clinic_id', true), '')::uuid);
+
+CREATE POLICY followup_tenant_isolation ON follow_up_events
+  USING (clinic_id = NULLIF(current_setting('app.clinic_id', true), '')::uuid)
+  WITH CHECK (clinic_id = NULLIF(current_setting('app.clinic_id', true), '')::uuid);
+
 COMMIT;
