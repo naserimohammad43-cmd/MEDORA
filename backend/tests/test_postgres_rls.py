@@ -220,3 +220,34 @@ def test_cross_tenant_update_and_delete_cannot_mutate_other_clinic(seeded_databa
             assert updated == []
             assert deleted == []
 
+def test_cross_tenant_follow_up_event_update_and_delete_are_blocked(seeded_database):
+    data = seeded_database
+    with runtime_connection() as conn:
+        with conn.transaction():
+            conn.execute(f"SET LOCAL ROLE {data['runtime_role']}")
+            conn.execute(
+                "SELECT set_config('app.clinic_id', %s, true)",
+                (str(data["clinic_a"]),),
+            )
+            updated = conn.execute(
+                "UPDATE follow_up_events SET detail = 'tampered' "
+                "WHERE lead_id = %s RETURNING id",
+                (data["lead_b"],),
+            ).fetchall()
+            deleted = conn.execute(
+                "DELETE FROM follow_up_events WHERE lead_id = %s RETURNING id",
+                (data["lead_b"],),
+            ).fetchall()
+            assert updated == []
+            assert deleted == []
+
+
+def test_missing_tenant_context_cannot_read_follow_up_events(seeded_database):
+    data = seeded_database
+    with runtime_connection() as conn:
+        with conn.transaction():
+            conn.execute(f"SET LOCAL ROLE {data['runtime_role']}")
+            assert conn.execute(
+                "SELECT id FROM follow_up_events"
+            ).fetchall() == []
+
