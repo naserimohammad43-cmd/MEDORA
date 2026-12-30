@@ -150,3 +150,73 @@ def test_rls_limits_clinic_user_lookup_to_verified_subject(seeded_database):
                 "SELECT id, clinic_id FROM clinic_users ORDER BY id"
             ).fetchall()
             assert [row["id"] for row in visible] == [data["user_a"]]
+
+def test_runtime_role_is_not_owner_superuser_or_bypassrls(seeded_database):
+    data = seeded_database
+    with runtime_connection() as conn:
+        role = conn.execute(
+            """
+            SELECT r.rolsuper, r.rolbypassrls,
+                   pg_get_userbyid(c.relowner) AS table_owner
+            FROM pg_roles r
+            CROSS JOIN pg_class c
+            WHERE r.rolname = %s AND c.relname = 'leads'
+            """,
+            (data["runtime_role"],),
+        ).fetchone()
+        assert role is not None
+        assert role["rolsuper"] is False
+        assert role["rolbypassrls"] is False
+        assert role["table_owner"] != data["runtime_role"]
+
+
+def test_all_tenant_tables_have_forced_row_level_security(seeded_database):
+    with runtime_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+            FROM pg_class c
+            WHERE c.relname IN ('clinic_users', 'leads', 'follow_up_events')
+            """
+        ).fetchall()
+    assert len(rows) == 3
+    assert all(row["relrowsecurity"] and row["relforcerowsecurity"] for row in rows)
+
+
+def test_missing_tenant_context_cannot_read_or_write(seeded_database):
+    data = seeded_database
+    with runtime_connection() as conn:
+        with conn.transaction():
+            conn.execute(f"SET LOCAL ROLE {data['runtime_role']}")
+            assert conn.execute("SELECT id FROM leads").fetchall() == []
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(
+                    """
+                    INSERT INTO leads
+                      (clinic_id, created_by, display_label, source, service_category)
+                    VALUES (%s, %s, 'No context', 'website', 'consultation')
+                    """,
+                    (data["clinic_a"], data["user_a"]),
+                )
+
+
+def test_cross_tenant_update_and_delete_cannot_mutate_other_clinic(seeded_database):
+    data = seeded_database
+    with runtime_connection() as conn:
+        with conn.transaction():
+            conn.execute(f"SET LOCAL ROLE {data['runtime_role']}")
+            conn.execute(
+                "SELECT set_config('app.clinic_id', %s, true)",
+                (str(data["clinic_a"]),),
+            )
+            updated = conn.execute(
+                "UPDATE leads SET admin_note = 'tampered' WHERE id = %s RETURNING id",
+                (data["lead_b"],),
+            ).fetchall()
+            deleted = conn.execute(
+                "DELETE FROM leads WHERE id = %s RETURNING id",
+                (data["lead_b"],),
+            ).fetchall()
+            assert updated == []
+            assert deleted == []
+
