@@ -76,6 +76,15 @@ def seeded_database():
             """,
             (lead_a, clinic_a, user_a, lead_b, clinic_b, user_b),
         )
+        admin.execute(
+            """
+            INSERT INTO follow_up_events
+              (clinic_id, lead_id, actor_id, event_type, detail)
+            VALUES (%s, %s, %s, 'created', 'Synthetic event A'),
+                   (%s, %s, %s, 'created', 'Synthetic event B')
+            """,
+            (clinic_a, lead_a, user_a, clinic_b, lead_b, user_b),
+        )
 
     yield {
         "clinic_a": clinic_a,
@@ -107,14 +116,20 @@ def test_rls_isolates_tenant_reads_and_blocks_cross_tenant_writes(seeded_databas
             assert [row["id"] for row in visible] == [data["lead_a"]]
 
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                conn.execute(
-                    """
-                    INSERT INTO leads
-                      (clinic_id, created_by, display_label, source, service_category)
-                    VALUES (%s, %s, 'Cross tenant attempt', 'website', 'consultation')
-                    """,
-                    (data["clinic_b"], data["user_b"]),
-                )
+                with conn.transaction():
+                    conn.execute(
+                        """
+                        INSERT INTO leads
+                          (clinic_id, created_by, display_label, source, service_category)
+                        VALUES (%s, %s, 'Cross tenant attempt', 'website', 'consultation')
+                        """,
+                        (data["clinic_b"], data["user_b"]),
+                    )
+
+            events = conn.execute(
+                "SELECT detail FROM follow_up_events ORDER BY detail"
+            ).fetchall()
+            assert [row["detail"] for row in events] == ["Synthetic event A"]
 
             conn.execute(
                 "SELECT set_config('app.clinic_id', '', true)"
