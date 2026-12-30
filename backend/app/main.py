@@ -172,6 +172,9 @@ def create_lead(
                    VALUES (%s, %s, %s, 'created', 'Lead created')""",
                 (membership["clinic_id"], row["id"], membership["id"]),
             )
-    except Exception:
+    except psycopg.errors.IntegrityError:
+        # Constraint conflicts are client-visible conflicts, not database outages.
+        raise HTTPException(status_code=409, detail="Lead conflicts with existing data") from None
+    except psycopg.Error:
         raise HTTPException(status_code=503, detail="Lead creation unavailable") from None
     return dict(row)
