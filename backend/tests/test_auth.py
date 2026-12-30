@@ -229,7 +229,7 @@ def test_real_jwt_rejects_non_rs256_algorithm(monkeypatch):
             "iat": now,
             "exp": now + 300,
         },
-        "not-an-rsa-key",
+        "test-only-hmac-key-at-least-32-bytes-long",
         algorithm="HS256",
     )
 
