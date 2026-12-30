@@ -25,16 +25,28 @@ separate migration/owner role, then run the API using a least-privilege role.
 Otherwise PostgreSQL RLS may be bypassed.
 
 ## Important current limitation
-Membership resolution selects the first active clinic membership for a subject.
-If a user needs access to multiple clinics, add an explicit, authenticated
-clinic-switch workflow before enabling that account. Do not infer or accept a
-clinic ID from an untrusted client.
+Membership resolution requires exactly one active clinic membership for a subject.
+If more than one is found, the API returns HTTP 409 rather than silently choosing
+a tenant. Add an explicit, authenticated clinic-switch workflow before enabling
+multi-clinic accounts. Do not infer or accept a clinic ID from an untrusted client.
 
 ## Pilot data restrictions
 Use synthetic lead labels only. Do not store patient phone numbers, diagnoses,
 medical records, photographs, treatment notes, or other clinical information
 until legal review, written authorization, secure hosting, backup/restore tests,
 retention rules and access reviews are complete.
+
+## Tests
+Run the unit and API smoke tests from the `backend` directory:
+
+```bash
+pip install -r requirements.txt
+pytest -q
+```
+
+These tests use mocked identity/database boundaries. They do not replace
+PostgreSQL integration tests, RLS tests with a non-owner runtime role, or
+end-to-end tests against the selected identity provider.
 
 ## Run locally
 ```bash
