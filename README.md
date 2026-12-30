@@ -1,25 +1,53 @@
 # NOBATFLOW — pilot foundation
 
-This branch contains the first database foundation for the NOBATFLOW clinic inquiry follow-up pilot.
+NOBATFLOW is a clinic inquiry follow-up tool. This branch contains an early API,
+PostgreSQL tenant-isolation foundation, and automated security/API tests.
 
-## Scope
-- Clinics and clinic staff roles (owner, manager, staff)
-- Inquiry/lead tracking and follow-up scheduling
-- Audit events for administrative actions
-- Clinic-scoped relationships and indexes
+## Implemented in this branch
 
-## Pilot restrictions
-Do not store patient phone numbers, medical records, diagnoses, photos, treatment notes, or other clinical information in this initial pilot. Use synthetic labels until security and legal review is complete.
+- FastAPI backend with `GET /api/me`, `GET /api/leads`, and `POST /api/leads`.
+- RS256 JWT verification against a configured JWKS endpoint.
+- Active clinic membership lookup from the verified identity subject.
+- PostgreSQL row-level security (RLS) for clinic users, leads, and follow-up events.
+- Tenant-consistency foreign keys and indexes.
+- Automated unit, API, and PostgreSQL RLS tests in GitHub Actions.
+- Least-privilege runtime grants template at `database/runtime_grants.sql`.
 
-## Not production-ready
-This commit is a schema foundation only. It does not create a running server, login, hosted database, backup system, messaging integration, or payment flow.
+## Not yet deployed
 
-Before real operational data:
-1. Implement server-side authentication and role checks.
-2. Derive clinic membership from the authenticated session; never trust a browser-supplied clinic_id.
-3. Enforce tenant isolation on every query and add/test database row-level security.
-4. Use HTTPS, secure sessions, rate limiting, audit logging, encrypted backups, restore tests, retention/deletion rules, and least-privilege access.
-5. Obtain written clinic authorization and review applicable Iranian privacy, medical and hosting requirements.
+There is no running public API, hosted production database, configured identity
+provider, live clinic login, automated messaging, payment integration, or
+production backup/restore service. The JWT verifier is implemented but cannot
+authenticate real users until an identity provider is selected and configured.
 
-## First pilot metrics
-Inquiry count, overdue follow-ups, follow-up completion, bookings, and booking conversion rate.
+## Pilot data restrictions
+
+Use synthetic inquiry labels only. Do not enter patient phone numbers, diagnoses,
+medical records, photographs, treatment notes, or other clinical information
+until the security, legal, hosting, access-control, retention, and backup
+requirements have been reviewed and approved in writing.
+
+## Deployment prerequisites
+
+1. Select an identity provider that supports RS256 access tokens and JWKS.
+2. Select a PostgreSQL host and confirm data location, access controls, backups,
+   restore capability, and applicable Iranian legal/medical requirements.
+3. Provision a dedicated database runtime role. It must not be a superuser,
+   table owner, or have `BYPASSRLS`.
+4. Apply `database/schema.sql` as a migration/owner role, then apply
+   `database/runtime_grants.sql` after provisioning the runtime role.
+5. Configure `DATABASE_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE`, and
+   `AUTH_JWKS_URL` as deployment secrets. Never commit credentials.
+6. Verify HTTPS, rate limits, audit logging, backups, restore tests, and
+   tenant-isolation behavior before any real operational data is considered.
+
+No paid service should be activated without explicit approval.
+
+## Pilot metrics
+
+- New inquiries
+- Overdue and completed follow-ups
+- Bookings
+- Inquiry-to-booking conversion rate
+
+See `backend/README.md` for backend setup and current limitations.
